@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fit Finder</title>
+<meta name="claude:search" content="Fit Finder is a growth planning prototype. Enter any website and describe it to get best-fit customer segments, where to reach them, a message for each, and an adoption path. It is a customer discovery and go-to-market tool.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef1fb;--card:#fff;--ink:#161d46;--mute:#535b82;--line:#c9d0ec;--blue:#2d46d6;--on:#fff;--hot:#e8553d}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0e1230;--card:#181e45;--ink:#eef0ff;--mute:#a9b0d8;--line:#333b6e;--blue:#93a4ff;--on:#0e1230;--hot:#ff8a73}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0e1230;--card:#181e45;--ink:#eef0ff;--mute:#a9b0d8;--line:#333b6e;--blue:#93a4ff;--on:#0e1230;--hot:#ff8a73}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:32px 18px 56px}
+h1,h2,h3{font-family:"Bricolage Grotesque",system-ui,sans-serif;line-height:1.1;margin:0}
+h1{font-size:clamp(2.2rem,8vw,3.8rem);font-weight:800;letter-spacing:-.02em}
+h2{font-size:1.6rem;margin:36px 0 12px}
+h3{font-size:1.15rem}
+p{margin:8px 0}.mute{color:var(--mute)}
+.panel{background:var(--card);border-radius:18px;padding:20px;margin-top:24px}
+label{display:block;font-weight:600;margin-bottom:14px}
+input,textarea{display:block;width:100%;margin-top:6px;padding:11px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;font-weight:400}
+button{font:600 1rem system-ui,sans-serif;background:var(--blue);color:var(--on);border:0;border-radius:99px;padding:12px 24px;cursor:pointer}
+button:disabled{opacity:.6}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.seg{background:var(--card);border-radius:14px;padding:18px;margin-bottom:12px}
+.head{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.bar{height:8px;background:var(--line);border-radius:9px;margin:10px 0}
+.bar i{display:block;height:100%;background:var(--blue);border-radius:9px}
+blockquote{margin:10px 0 0;padding:10px 14px;background:var(--bg);border-radius:10px}
+ol{padding-left:22px}li{margin-bottom:10px}
+.skip{border:2px dashed var(--hot);border-radius:14px;padding:16px}
+</style>
+</head>
+<body>
+<main>
+<h1>Find the people your website is actually for</h1>
+<p class="mute">Enter any website. Get its best-fit customers, where to reach them, and how to turn a first visit into regular use.</p>
+<form class="panel" id="f">
+<label>Website<input id="url" required placeholder="example.com"></label>
+<label>What does it offer? Paste a line or two from the homepage<textarea id="what" rows="3" required></textarea></label>
+<label>Who uses it now? (optional)<input id="who"></label>
+<button type="button" id="go">Build my plan</button>
+<p id="status" role="status" class="mute"></p>
+</form>
+<div id="out" aria-live="polite"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+async function ask(prompt,search){
+const body={model:"claude-sonnet-4-6",max_tokens:1000,messages:[{role:"user",content:prompt}]};
+if(search)body.tools=[{type:"web_search_20250305",name:"web_search",max_uses:2}];
+const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+if(!r.ok)throw new Error("request failed");
+const t=(await r.json()).content.filter(c=>c.type==="text").map(c=>c.text).join("");
+return JSON.parse(t.slice(t.indexOf("{"),t.lastIndexOf("}")+1))}
+const ready=Promise.resolve({json:p=>ask(p)});
+
+async function findLeads(d,site,what){
+const box=el("div"),status=el("p",null,"mute");status.setAttribute("role","status");
+box.append(el("h2","Potential clients found on the web"),status);$("out").append(box);
+d.leads=[];let failed=0;
+for(let i=0;i<d.segments.length;i++){
+const s=d.segments[i];status.textContent="Searching for segment "+(i+1)+" of "+d.segments.length+"…";
+try{
+const res=await ask(`Use web search to find up to 4 real organizations that could be customers of this product.
+Product: ${site}: ${what}
+Customer segment: ${s.who}
+Only include organizations that appear in your search results. No private individuals. "contact" is a general business email or phone shown in the results, else "". Keep "why" under 15 words.
+End with JSON only: {"leads":[{"name":string,"url":string,"why":string,"contact":string}]}`,true);
+for(const l of res.leads){
+const url=String(l.url||"");
+d.leads.push({segment:i+1,type:s.who,name:l.name,why:l.why||"",contact:l.contact||"",search:url,next:"Check the source, then send the suggested message."});
+const c=el("div",null,"seg");c.append(el("h3",l.name),el("p",l.why),el("p",l.contact||"No contact found","mute"));
+if(url.startsWith("https://")){const a=el("a",url);a.href=url;a.target="_blank";a.rel="noopener";a.style.cssText="color:var(--blue);overflow-wrap:anywhere";c.append(a)}
+box.append(c)}
+}catch(e){failed++}}
+status.textContent=d.leads.length+" found. Verify each before contacting."+(failed?" "+failed+" search(es) failed; build the plan again to retry.":"");
+if(d.leads.length)addExport($("out"),d)}
+
+function example(site){return{
+segments:[
+{who:"People with an urgent version of the problem",fit:90,why:"They are already looking, so they try sooner.",where:"Search queries that describe the problem; help forums",message:`Stuck on this today? ${site} gets you to a first result quickly.`},
+{who:"People using a clumsy workaround",fit:72,why:"They feel the cost but may not know a better option exists.",where:"Communities, tutorials and template roundups",message:`Still doing it by hand? Try one task on ${site}.`},
+{who:"Team leads choosing for others",fit:55,why:"More value per sale, but a slower decision.",where:"Peer referrals and professional groups",message:`See what your team would get from ${site} in one short trial.`}],
+skip:"People with no current need who only respond to discounts. They sign up and leave.",
+path:["Discover: publish one page that answers the top problem in the visitor’s words.","Try: let visitors reach a result before asking them to sign up.","Adopt: send one follow-up tied to the task they started.","Spread: ask happy users to share their result."],
+experiment:"For two weeks, show half of visitors a headline naming the top segment’s problem. Compare how many reach a first result."}}
+
+const saver=Promise.resolve({save:async({filename,data})=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data],{type:"text/csv"}));a.download=filename;a.click()}});
+const cell=v=>{let s=String(v??"");if(/^\s*[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+
+function sheet(d){
+const rows=[["Company","Website or source","Contact","Why they fit","Customer segment","Suggested message","Recommended next step"]];
+for(const l of d.leads){const g=d.segments[l.segment-1];rows.push([l.name,l.search,l.contact,l.why,g.who,g.message,l.next])}
+return "\ufeff"+rows.map(r=>r.map(cell).join(",")).join("\r\n")}
+
+async function addExport(o,d){
+const box=el("div",null,"panel"),msg=el("p",null,"mute");msg.setAttribute("role","status");
+box.append(el("h3","Export the companies found"),el("p","A CSV of the companies from the web search, with contacts where found and the directions for each."));
+o.append(box);
+const dl=await saver;
+if(!dl){box.append(el("p","Downloading isn’t available in this view.","mute"));return}
+const b=el("button","Export company list (CSV)");b.type="button";
+b.onclick=async()=>{try{await dl.save({filename:"companies.csv",data:sheet(d)});msg.textContent="Download started. If no file appears, copy the text below into a .csv file.";let t=box.querySelector("textarea");if(!t){t=el("textarea");t.rows=5;box.append(t)}t.value=sheet(d)}catch(e){msg.textContent="The file wasn’t saved. Select the button to try again."}};
+box.append(b,msg)}
+
+function render(d,note){
+const o=$("out");o.replaceChildren(el("p",note,"mute"),el("h2","Who to reach first"));
+for(const s of d.segments){
+const c=el("div",null,"seg"),h=el("div",null,"head"),b=el("div",null,"bar"),i=el("i");
+const fit=Math.max(0,Math.min(100,Number(s.fit)||0));
+h.append(el("h3",s.who),el("strong",fit+"% fit"));i.style.width=fit+"%";b.append(i);
+c.append(h,b,el("p",s.why),el("p","Find them: "+s.where,"mute"),el("blockquote",s.message));o.append(c)}
+const sk=el("div",null,"skip");sk.append(el("h3","Who not to chase"),el("p",d.skip));
+const ol=el("ol");d.path.forEach(x=>ol.append(el("li",x)));
+o.append(sk,el("h2","From first visit to habit"),ol,el("h2","Test this first"),el("p",d.experiment));
+o.scrollIntoView({behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"})}
+
+const build=async()=>{
+if($("go").disabled)return;
+if(!$("url").value.trim()||!$("what").value.trim()){$("status").textContent="Enter your website and what it offers, then build your plan.";return}
+const site=$("url").value.trim(),what=$("what").value.trim(),who=$("who").value.trim();
+$("go").disabled=true;$("status").textContent="Building your plan. This can take a little while.";
+const sample=await ready;
+const fallback=why=>render(example(site),why+" This is a generic example plan, not an analysis of your site.");
+try{
+if(!sample)fallback("Claude isn’t available in this view.");
+else{
+const d=await sample.json(`You are a growth strategist. Help more of the RIGHT customers discover and adopt this website. You cannot visit it; rely only on the details below and do not invent facts or statistics.
+Website: ${site}
+Offer: ${what}
+Current users: ${who||"unknown"}
+Reply with JSON only: {"segments":[exactly 3 of {"who":string,"fit":0-100,"why":string,"where":string,"message":string}],"skip":string,"path":[4 strings: Discover, Try, Adopt, Spread, each prefixed with its stage],"experiment":string}. Keep every string under 20 words. Do not name real people or companies. Be specific and brief. Order segments by fit.`);
+render(d,"Plan for "+site+". Fit scores are estimates to test, based only on what you entered.");await findLeads(d,site,what)}
+}catch(err){fallback("The plan couldn’t be generated. Try again in a moment.")}
+$("go").disabled=false;$("status").textContent=""};
+$("go").onclick=build;
+$("f").onsubmit=e=>e.preventDefault();
+$("url").onkeydown=$("who").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();build()}};
+</script>
+</body>
+</html>
