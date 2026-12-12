@@ -1,4 +1,4 @@
-# Fit Finder
+# Fit Finder website link: https://your-username.github.io/fitfinder.com/
 
 Enter any website and what it offers. Fit Finder suggests the best-fit customers, where to reach them, what to say, and how to turn a first visit into regular use. It then finds potential companies and exports them as a CSV.
 
