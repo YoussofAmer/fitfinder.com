@@ -22,7 +22,7 @@ h3{font-size:1.15rem}
 p{margin:8px 0}.mute{color:var(--mute)}
 .panel{background:var(--card);border-radius:18px;padding:20px;margin-top:24px}
 label{display:block;font-weight:600;margin-bottom:14px}
-input,textarea{display:block;width:100%;margin-top:6px;padding:11px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;font-weight:400}
+input,textarea,select{display:block;width:100%;margin-top:6px;padding:11px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;font-weight:400}
 button{font:600 1rem system-ui,sans-serif;background:var(--blue);color:var(--on);border:0;border-radius:99px;padding:12px 24px;cursor:pointer}
 button:disabled{opacity:.6}
 :focus-visible{outline:3px solid var(--hot);outline-offset:2px}
@@ -43,6 +43,18 @@ ol{padding-left:22px}li{margin-bottom:10px}
 <label>Website<input id="url" required placeholder="example.com"></label>
 <label>What does it offer? Paste a line or two from the homepage<textarea id="what" rows="3" required></textarea></label>
 <label>Who uses it now? (optional)<input id="who"></label>
+<label>AI engine<select id="eng"><option value="claude">Claude (online)</option><option value="key">Claude with your own API key</option><option value="local">Local model (Ollama, no tokens)</option></select></label>
+<div id="keybox" hidden>
+<label>Your Anthropic API key<input id="ak" type="password" autocomplete="off" placeholder="sk-ant-..."></label>
+<p class="mute">Your key stays in this browser tab and is sent only to api.anthropic.com. It is cleared when you close the tab. Use a key with a spending limit, and never paste it into code or commit it to GitHub. This is not a Claude sign-in: Claude accounts can’t be linked to other websites, so your own key is how this page uses Claude.</p>
+</div>
+<div id="loc" hidden>
+<label>Local server address<input id="ep" value="http://localhost:11434"></label>
+<label>Model name<input id="mdl" value="llama3.1"></label>
+<label>Town or city to search<input id="pl"></label>
+<label>Radius in km<input id="km" type="number" value="10" min="1" max="50"></label>
+<p class="mute">Local mode runs the plan on your own computer and finds businesses on OpenStreetMap by category instead of searching the web. It uses no tokens but finds fewer, local matches. Save this page and open it in your browser, then start Ollama with OLLAMA_ORIGINS=* so the page may connect.</p>
+</div>
 <button type="button" id="go">Build my plan</button>
 <p id="status" role="status" class="mute"></p>
 </form>
@@ -51,31 +63,58 @@ ol{padding-left:22px}li{margin-bottom:10px}
 <script>
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const engine=()=>$("eng").value;
+$("eng").onchange=()=>{$("loc").hidden=engine()!=="local";$("keybox").hidden=engine()!=="key"};
+const parseJson=t=>JSON.parse(t.slice(t.indexOf("{"),t.lastIndexOf("}")+1));
+async function askLocal(prompt){
+const base=($("ep").value.trim()||"http://localhost:11434").replace(/\/$/,"");
+const r=await fetch(base+"/api/chat",{method:"POST",body:JSON.stringify({model:$("mdl").value.trim()||"llama3.1",stream:false,format:"json",messages:[{role:"user",content:prompt}]})});
+if(!r.ok)throw new Error("local request failed");
+return parseJson((await r.json()).message.content)}
+let geo=null;
+async function osmSearch(seg,site,what){
+await new Promise(r=>setTimeout(r,1500));
+const k=await askLocal(`Product: ${site}: ${what}\nCustomer segment: ${seg.who}\nGive one or two words for the kind of business listed on maps that fits these customers (such as dentist, cafe, gym, lawyer, hotel, school). JSON only: {"keyword":string}`);
+const kw=String(k.keyword||"").replace(/[^\w -]/g,"").trim();
+if(!kw)return{leads:[]};
+if(!geo){const place=$("pl").value.trim();if(!place)throw new Error("place");
+const g=await(await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&q="+encodeURIComponent(place))).json();
+if(!g.length)throw new Error("place");geo={lat:g[0].lat,lon:g[0].lon}}
+const km=Math.min(Math.max(+$("km").value||10,1),50);
+const q=`[out:json][timeout:50];(nwr(around:${km*1000},${geo.lat},${geo.lon})[~"^(amenity|shop|office|craft|healthcare|leisure|tourism)$"~"${kw.replace(/ /g,"[ _]")}",i]["name"];);out tags 8;`;
+const j=await(await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:"data="+encodeURIComponent(q)})).json();
+return{leads:j.elements.map(e=>{const t=e.tags||{},w=t.website||t["contact:website"]||"";
+return{name:t.name,url:w.startsWith("https://")?w:`https://www.openstreetmap.org/${e.type}/${e.id}`,why:"Listed on OpenStreetMap as a "+kw+" business",
+contact:t.phone||t["contact:phone"]||t.email||t["contact:email"]||"",location:t["addr:city"]||$("pl").value.trim(),
+address:[t["addr:housenumber"],t["addr:street"]].filter(Boolean).join(" ")}})}}
 async function ask(prompt,search){
-const body={model:"claude-sonnet-4-6",max_tokens:1000,messages:[{role:"user",content:prompt}]};
-if(search)body.tools=[{type:"web_search_20250305",name:"web_search",max_uses:2}];
-const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-if(!r.ok)throw new Error("request failed");
+if(engine()==="local")return askLocal(prompt);
+const own=engine()==="key";
+const body={model:own?"claude-sonnet-5-5":"claude-sonnet-4-6",max_tokens:own?2000:1000,messages:[{role:"user",content:prompt}]};
+if(search||own)body.tools=[{type:"web_search_20250305",name:"web_search",max_uses:2}];
+const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:own?{"Content-Type":"application/json","x-api-key":$("ak").value.trim(),"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"}:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+if(!r.ok)throw new Error(r.status===401?"bad key":"request failed");
 const t=(await r.json()).content.filter(c=>c.type==="text").map(c=>c.text).join("");
 return JSON.parse(t.slice(t.indexOf("{"),t.lastIndexOf("}")+1))}
 const ready=Promise.resolve({json:p=>ask(p)});
+$("ak").value=(()=>{try{return sessionStorage.getItem("ak")||""}catch(e){return ""}})();
 
 async function findLeads(d,site,what){
 const box=el("div"),status=el("p",null,"mute");status.setAttribute("role","status");
 box.append(el("h2","Potential clients found on the web"),status);$("out").append(box);
-d.leads=[];let failed=0;
+d.leads=[];let failed=0;const local=engine()==="local";
 for(let i=0;i<d.segments.length;i++){
 const s=d.segments[i];status.textContent="Searching for segment "+(i+1)+" of "+d.segments.length+"…";
 try{
-const res=await ask(`Use web search to find up to 4 real organizations that could be customers of this product.
+const res=local?await osmSearch(s,site,what):await ask(`Use web search to find up to 4 real organizations that could be customers of this product.
 Product: ${site}: ${what}
 Customer segment: ${s.who}
-Only include organizations that appear in your search results. No private individuals. "contact" is a general business email or phone shown in the results, else "". Keep "why" under 15 words.
-End with JSON only: {"leads":[{"name":string,"url":string,"why":string,"contact":string}]}`,true);
+Only include organizations that appear in your search results. No private individuals. "contact" is a general business email or phone, "location" is city and state or country, and "address" is the business street address. Use only values shown in the results, else "". Keep "why" under 15 words.
+End with JSON only: {"leads":[{"name":string,"url":string,"why":string,"contact":string,"location":string,"address":string}]}`,true);
 for(const l of res.leads){
 const url=String(l.url||"");
-d.leads.push({segment:i+1,type:s.who,name:l.name,why:l.why||"",contact:l.contact||"",search:url,next:"Check the source, then send the suggested message."});
-const c=el("div",null,"seg");c.append(el("h3",l.name),el("p",l.why),el("p",l.contact||"No contact found","mute"));
+d.leads.push({segment:i+1,type:s.who,name:l.name,why:l.why||"",location:l.location||"",address:l.address||"",contact:l.contact||"",search:url,next:"Check the source, then send the suggested message."});
+const c=el("div",null,"seg");c.append(el("h3",l.name),el("p",l.why),el("p",l.contact||"No contact found","mute"),el("p",[l.address,l.location].filter(Boolean).join(", ")||"No address found","mute"));
 if(url.startsWith("https://")){const a=el("a",url);a.href=url;a.target="_blank";a.rel="noopener";a.style.cssText="color:var(--blue);overflow-wrap:anywhere";c.append(a)}
 box.append(c)}
 }catch(e){failed++}}
@@ -95,17 +134,17 @@ const saver=Promise.resolve({save:async({filename,data})=>{const a=document.crea
 const cell=v=>{let s=String(v??"");if(/^\s*[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
 
 function sheet(d){
-const rows=[["Company","Website or source","Contact","Why they fit","Customer segment","Suggested message","Recommended next step"]];
-for(const l of d.leads){const g=d.segments[l.segment-1];rows.push([l.name,l.search,l.contact,l.why,g.who,g.message,l.next])}
+const rows=[["Business title","Contact","Location","Address","Website or source","Why they fit","Customer segment","Suggested message","Recommended next step"]];
+for(const l of d.leads){const g=d.segments[l.segment-1];rows.push([l.name,l.contact,l.location,l.address,l.search,l.why,g.who,g.message,l.next])}
 return "\ufeff"+rows.map(r=>r.map(cell).join(",")).join("\r\n")}
 
 async function addExport(o,d){
 const box=el("div",null,"panel"),msg=el("p",null,"mute");msg.setAttribute("role","status");
-box.append(el("h3","Export the companies found"),el("p","A CSV of the companies from the web search, with contacts where found and the directions for each."));
+box.append(el("h3","Export the companies found"),el("p","A CSV of the companies from the web search, with contact, location and address where found, plus the directions for each."));
 o.append(box);
 const dl=await saver;
 if(!dl){box.append(el("p","Downloading isn’t available in this view.","mute"));return}
-const b=el("button","Export company list (CSV)");b.type="button";
+const b=el("button","Download company list (CSV)");b.type="button";
 b.onclick=async()=>{try{await dl.save({filename:"companies.csv",data:sheet(d)});msg.textContent="Download started. If no file appears, copy the text below into a .csv file.";let t=box.querySelector("textarea");if(!t){t=el("textarea");t.rows=5;box.append(t)}t.value=sheet(d)}catch(e){msg.textContent="The file wasn’t saved. Select the button to try again."}};
 box.append(b,msg)}
 
@@ -123,6 +162,8 @@ o.scrollIntoView({behavior:matchMedia("(prefers-reduced-motion: reduce)").matche
 
 const build=async()=>{
 if($("go").disabled)return;
+if(engine()==="key"&&!$("ak").value.trim()){$("status").textContent="Paste your Anthropic API key to use this option.";return}
+if(engine()==="key"){try{sessionStorage.setItem("ak",$("ak").value.trim())}catch(e){}}
 if(!$("url").value.trim()||!$("what").value.trim()){$("status").textContent="Enter your website and what it offers, then build your plan.";return}
 const site=$("url").value.trim(),what=$("what").value.trim(),who=$("who").value.trim();
 $("go").disabled=true;$("status").textContent="Building your plan. This can take a little while.";
@@ -131,13 +172,13 @@ const fallback=why=>render(example(site),why+" This is a generic example plan, n
 try{
 if(!sample)fallback("Claude isn’t available in this view.");
 else{
-const d=await sample.json(`You are a growth strategist. Help more of the RIGHT customers discover and adopt this website. You cannot visit it; rely only on the details below and do not invent facts or statistics.
+const d=await sample.json(`You are a growth strategist. Help more of the RIGHT customers discover and adopt this website. If web search is available, look the website up first; otherwise rely only on the details below. Do not invent facts or statistics.
 Website: ${site}
 Offer: ${what}
 Current users: ${who||"unknown"}
 Reply with JSON only: {"segments":[exactly 3 of {"who":string,"fit":0-100,"why":string,"where":string,"message":string}],"skip":string,"path":[4 strings: Discover, Try, Adopt, Spread, each prefixed with its stage],"experiment":string}. Keep every string under 20 words. Do not name real people or companies. Be specific and brief. Order segments by fit.`);
 render(d,"Plan for "+site+". Fit scores are estimates to test, based only on what you entered.");await findLeads(d,site,what)}
-}catch(err){fallback("The plan couldn’t be generated. Try again in a moment.")}
+}catch(err){fallback(engine()==="key"?"The request failed. Check your API key, that web search is enabled on your Anthropic account, and your billing.":engine()==="local"?"Couldn’t reach the local model. Check that Ollama is running, the model name is right, and OLLAMA_ORIGINS allows this page.":"The plan couldn’t be generated. Try again in a moment.")}
 $("go").disabled=false;$("status").textContent=""};
 $("go").onclick=build;
 $("f").onsubmit=e=>e.preventDefault();
