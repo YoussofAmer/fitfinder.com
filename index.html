@@ -43,12 +43,25 @@ ol{padding-left:22px}li{margin-bottom:10px}
 <label>Website<input id="url" required placeholder="example.com"></label>
 <label>What does it offer? Paste a line or two from the homepage<textarea id="what" rows="3" required></textarea></label>
 <label>Who uses it now? (optional)<input id="who"></label>
-<label>AI engine<select id="eng"><option value="claude">Claude (online)</option><option value="local">Local model (Ollama, no tokens)</option></select></label>
+<label>AI engine<select id="eng"><option value="claude">Claude (online)</option><option value="key">Claude with your own API key</option><option value="agent">Other AI agent (your API key)</option><option value="local">Local model (Ollama, no tokens)</option></select></label>
+<div id="keybox" hidden>
+<label>Your Anthropic API key<input id="ak" type="password" autocomplete="off" placeholder="sk-ant-..."></label>
+<p class="mute">Your key stays in this browser tab and is sent only to api.anthropic.com. It is cleared when you close the tab. Use a key with a spending limit, and never paste it into code or commit it to GitHub. This is not a Claude sign-in: Claude accounts can’t be linked to other websites, so your own key is how this page uses Claude.</p>
+</div>
+<div id="agentbox" hidden>
+<label>API address<input id="ep2" value="https://api.openai.com/v1"></label>
+<label>Model name<input id="mdl2" placeholder="gpt-4o-mini"></label>
+<label>API key<input id="ak2" type="password" autocomplete="off"></label>
+<p class="mute">Works with any OpenAI-compatible API. The key stays in this browser tab and is sent only to the address above. The provider must allow requests from web pages. This agent writes the plan, and businesses come from OpenStreetMap by category, because a web page can’t scrape other sites itself.</p>
+</div>
+<div id="geo" hidden>
+<label>Town or city to search<input id="pl"></label>
+<label>Radius in km<input id="km" type="number" value="10" min="1" max="50"></label>
+<p class="mute">Businesses are found near this place.</p>
+</div>
 <div id="loc" hidden>
 <label>Local server address<input id="ep" value="http://localhost:11434"></label>
 <label>Model name<input id="mdl" value="llama3.1"></label>
-<label>Town or city to search<input id="pl"></label>
-<label>Radius in km<input id="km" type="number" value="10" min="1" max="50"></label>
 <p class="mute">Local mode runs the plan on your own computer and finds businesses on OpenStreetMap by category instead of searching the web. It uses no tokens but finds fewer, local matches. Save this page and open it in your browser, then start Ollama with OLLAMA_ORIGINS=* so the page may connect.</p>
 </div>
 <button type="button" id="go">Build my plan</button>
@@ -60,7 +73,7 @@ ol{padding-left:22px}li{margin-bottom:10px}
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
 const engine=()=>$("eng").value;
-$("eng").onchange=()=>{$("loc").hidden=engine()!=="local"};
+$("eng").onchange=()=>{$("loc").hidden=engine()!=="local";$("keybox").hidden=engine()!=="key";$("agentbox").hidden=engine()!=="agent";$("geo").hidden=!["local","agent"].includes(engine())};
 const parseJson=t=>JSON.parse(t.slice(t.indexOf("{"),t.lastIndexOf("}")+1));
 async function askLocal(prompt){
 const base=($("ep").value.trim()||"http://localhost:11434").replace(/\/$/,"");
@@ -70,7 +83,7 @@ return parseJson((await r.json()).message.content)}
 let geo=null;
 async function osmSearch(seg,site,what){
 await new Promise(r=>setTimeout(r,1500));
-const k=await askLocal(`Product: ${site}: ${what}\nCustomer segment: ${seg.who}\nGive one or two words for the kind of business listed on maps that fits these customers (such as dentist, cafe, gym, lawyer, hotel, school). JSON only: {"keyword":string}`);
+const k=await ask(`Product: ${site}: ${what}\nCustomer segment: ${seg.who}\nGive one or two words for the kind of business listed on maps that fits these customers (such as dentist, cafe, gym, lawyer, hotel, school). JSON only: {"keyword":string}`);
 const kw=String(k.keyword||"").replace(/[^\w -]/g,"").trim();
 if(!kw)return{leads:[]};
 if(!geo){const place=$("pl").value.trim();if(!place)throw new Error("place");
@@ -83,20 +96,30 @@ return{leads:j.elements.map(e=>{const t=e.tags||{},w=t.website||t["contact:websi
 return{name:t.name,url:w.startsWith("https://")?w:`https://www.openstreetmap.org/${e.type}/${e.id}`,why:"Listed on OpenStreetMap as a "+kw+" business",
 contact:t.phone||t["contact:phone"]||t.email||t["contact:email"]||"",location:t["addr:city"]||$("pl").value.trim(),
 address:[t["addr:housenumber"],t["addr:street"]].filter(Boolean).join(" ")}})}}
+async function askAgent(prompt){
+const base=($("ep2").value.trim()||"https://api.openai.com/v1").replace(/\/$/,"");
+if(!/^https:\/\/|^http:\/\/localhost/.test(base))throw new Error("address");
+const r=await fetch(base+"/chat/completions",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+$("ak2").value.trim()},body:JSON.stringify({model:$("mdl2").value.trim(),messages:[{role:"user",content:prompt}]})});
+if(!r.ok)throw new Error("agent request failed");
+return parseJson((await r.json()).choices[0].message.content)}
 async function ask(prompt,search){
 if(engine()==="local")return askLocal(prompt);
-const body={model:"claude-sonnet-4-6",max_tokens:1000,messages:[{role:"user",content:prompt}]};
-if(search)body.tools=[{type:"web_search_20250305",name:"web_search",max_uses:2}];
-const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-if(!r.ok)throw new Error("request failed");
+if(engine()==="agent")return askAgent(prompt);
+const own=engine()==="key";
+const body={model:own?"claude-sonnet-5-5":"claude-sonnet-4-6",max_tokens:own?2000:1000,messages:[{role:"user",content:prompt}]};
+if(search||own)body.tools=[{type:"web_search_20250305",name:"web_search",max_uses:2}];
+const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:own?{"Content-Type":"application/json","x-api-key":$("ak").value.trim(),"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"}:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+if(!r.ok)throw new Error(r.status===401?"bad key":"request failed");
 const t=(await r.json()).content.filter(c=>c.type==="text").map(c=>c.text).join("");
 return JSON.parse(t.slice(t.indexOf("{"),t.lastIndexOf("}")+1))}
 const ready=Promise.resolve({json:p=>ask(p)});
+$("ak").value=(()=>{try{return sessionStorage.getItem("ak")||""}catch(e){return ""}})();
+$("ak2").value=(()=>{try{return sessionStorage.getItem("ak2")||""}catch(e){return ""}})();
 
 async function findLeads(d,site,what){
 const box=el("div"),status=el("p",null,"mute");status.setAttribute("role","status");
 box.append(el("h2","Potential clients found on the web"),status);$("out").append(box);
-d.leads=[];let failed=0;const local=engine()==="local";
+d.leads=[];let failed=0;const local=engine()==="local"||engine()==="agent";
 for(let i=0;i<d.segments.length;i++){
 const s=d.segments[i];status.textContent="Searching for segment "+(i+1)+" of "+d.segments.length+"…";
 try{
@@ -156,6 +179,11 @@ o.scrollIntoView({behavior:matchMedia("(prefers-reduced-motion: reduce)").matche
 
 const build=async()=>{
 if($("go").disabled)return;
+if(engine()==="key"&&!$("ak").value.trim()){$("status").textContent="Paste your Anthropic API key to use this option.";return}
+if(engine()==="agent"&&(!$("ak2").value.trim()||!$("mdl2").value.trim())){$("status").textContent="Enter the API key and model name for your AI agent.";return}
+if(["local","agent"].includes(engine())&&!$("pl").value.trim()){$("status").textContent="Enter the town or city to search for businesses.";return}
+if(engine()==="key"){try{sessionStorage.setItem("ak",$("ak").value.trim())}catch(e){}}
+if(engine()==="agent"){try{sessionStorage.setItem("ak2",$("ak2").value.trim())}catch(e){}}
 if(!$("url").value.trim()||!$("what").value.trim()){$("status").textContent="Enter your website and what it offers, then build your plan.";return}
 const site=$("url").value.trim(),what=$("what").value.trim(),who=$("who").value.trim();
 $("go").disabled=true;$("status").textContent="Building your plan. This can take a little while.";
@@ -164,13 +192,13 @@ const fallback=why=>render(example(site),why+" This is a generic example plan, n
 try{
 if(!sample)fallback("Claude isn’t available in this view.");
 else{
-const d=await sample.json(`You are a growth strategist. Help more of the RIGHT customers discover and adopt this website. You cannot visit it; rely only on the details below and do not invent facts or statistics.
+const d=await sample.json(`You are a growth strategist. Help more of the RIGHT customers discover and adopt this website. If web search is available, look the website up first; otherwise rely only on the details below. Do not invent facts or statistics.
 Website: ${site}
 Offer: ${what}
 Current users: ${who||"unknown"}
 Reply with JSON only: {"segments":[exactly 3 of {"who":string,"fit":0-100,"why":string,"where":string,"message":string}],"skip":string,"path":[4 strings: Discover, Try, Adopt, Spread, each prefixed with its stage],"experiment":string}. Keep every string under 20 words. Do not name real people or companies. Be specific and brief. Order segments by fit.`);
 render(d,"Plan for "+site+". Fit scores are estimates to test, based only on what you entered.");await findLeads(d,site,what)}
-}catch(err){fallback(engine()==="local"?"Couldn’t reach the local model. Check that Ollama is running, the model name is right, and OLLAMA_ORIGINS allows this page.":"The plan couldn’t be generated. Try again in a moment.")}
+}catch(err){fallback(engine()==="agent"?"The request failed. Check the API address, model name and key. The provider must also allow requests from web pages.":engine()==="key"?"The request failed. Check your API key, that web search is enabled on your Anthropic account, and your billing.":engine()==="local"?"Couldn’t reach the local model. Check that Ollama is running, the model name is right, and OLLAMA_ORIGINS allows this page.":"The plan couldn’t be generated. Try again in a moment.")}
 $("go").disabled=false;$("status").textContent=""};
 $("go").onclick=build;
 $("f").onsubmit=e=>e.preventDefault();

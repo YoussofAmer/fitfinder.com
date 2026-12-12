@@ -1,4 +1,4 @@
-# Fit Finder website link: https://YoussofAmer.github.io/fitfinder.com/
+# Fit Finder
 
 Enter any website and what it offers. Fit Finder suggests the best-fit customers, where to reach them, what to say, and how to turn a first visit into regular use. It then finds potential companies and exports them as a CSV.
 
@@ -11,9 +11,11 @@ Enter any website and what it offers. Fit Finder suggests the best-fit customers
 
 ## Web app (`index.html`)
 
-Two engines, chosen in the **AI engine** menu:
+Four engines, chosen in the **AI engine** menu:
 
-- **Claude (online):** writes the plan and searches the web for companies. This only works inside Claude's artifact preview, because it depends on that environment. It will not work from GitHub Pages or a local file.
+- **Claude (online):** works only inside Claude's artifact preview.
+- **Claude with your own API key:** paste an Anthropic API key. Claude researches the website, writes the plan and searches the web for companies. The key stays in the browser tab (session storage) and is sent only to `api.anthropic.com`. Never put a key in the code or commit one. This works on GitHub Pages. Web search must be enabled on your Anthropic account, and API use is billed to it.
+- **Other AI agent (your API key):** paste an API key, address and model name for any OpenAI-compatible provider. The key stays in the browser tab and goes only to the address you enter. Businesses come from OpenStreetMap by category, because a web page can't scrape other sites itself.
 - **Local model (Ollama, no tokens):** your own model writes the plan, and businesses come from OpenStreetMap by category.
 
 To use the local engine:
@@ -23,7 +25,7 @@ To use the local engine:
 3. Download or clone this repo and open `index.html` in your browser.
 4. Choose the local engine, enter your model name and a town or city, then select **Build my plan**.
 
-Hosting on GitHub Pages may work in some browsers, but opening the file locally is the dependable route.
+The API key option works when hosted on GitHub Pages. The local model option may be blocked there by some browsers, so open `index.html` from your computer for that one.
 
 ## Desktop app (`fit_finder_gui.py`)
 
